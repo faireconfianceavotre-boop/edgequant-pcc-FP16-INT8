@@ -21,6 +21,8 @@ Note : longdress a été mesuré en deux fois dans le notebook (11.8 : 4 décode
 fois avec cette fonction (11.12). Mêmes commandes, même protocole.
 
     python3 d_decodeur_complet/mesurer_decodeurs.py soldier_vox10_0690 1.00e-04
+    python3 d_decodeur_complet/mesurer_decodeurs.py redandblack_vox10_1550 1.00e-04 1 \\
+        /content/drive/MyDrive/pcc_edgequant/results/edgequant/decodeur_complet_redandblack_2threads.csv
 """
 import os
 import resource
@@ -68,7 +70,7 @@ def decodeurs(pc, lam):
             "hybride_fp16": [(etape1, ENV_TF), (etape2("--precision fp16 --cudnn benchmark --lot 16 --memoire channels_last"), os.environ)]}
 
 
-def mesurer_decodeurs(pc, lam, repetitions=3):
+def mesurer_decodeurs(pc, lam, repetitions=3, fichier=f"{EQ_DRIVE}/decodeur_complet.csv"):
     creer_copie_corrigee(refaire=False)
     os.makedirs(SHM, exist_ok=True)
     cmds = decodeurs(pc, lam)
@@ -94,7 +96,6 @@ def mesurer_decodeurs(pc, lam, repetitions=3):
             nuage = lire_ply(f"{SHM}/sortie.ply")
             ligne.update(d1_psnr=edgequant.d1_psnr(original, nuage)["d1_psnr"], points=len(nuage))
             lignes.append(ligne)
-            fichier = f"{EQ_DRIVE}/decodeur_complet.csv"
             ancien = pd.read_csv(fichier) if os.path.exists(fichier) else pd.DataFrame()
             pd.concat([ancien, pd.DataFrame([ligne])], ignore_index=True).to_csv(fichier, index=False)
             print(f"{pc[:9]} {nom:20s} rép. {r} : {ligne['duree_s']:6.1f} s, {ligne['energie_gpu_J']:7.0f} J GPU, "
@@ -103,6 +104,9 @@ def mesurer_decodeurs(pc, lam, repetitions=3):
 
 
 if __name__ == "__main__":
+    # NUAGE LAMBDA [RÉPÉTITIONS] [FICHIER.csv] ; le contrôle de redandblack (section 11.13) : 1 répétition,
+    # fichier decodeur_complet_redandblack_2threads.csv, pour ne pas le mélanger aux mesures de la figure 12.
     pc, lam = sys.argv[1], sys.argv[2]
-    d = mesurer_decodeurs(pc, lam)
+    reps = int(sys.argv[3]) if len(sys.argv) > 3 else 3
+    d = mesurer_decodeurs(pc, lam, reps, sys.argv[4]) if len(sys.argv) > 4 else mesurer_decodeurs(pc, lam, reps)
     print(d.groupby("decodeur")[["duree_s", "energie_gpu_J", "cpu_s", "d1_psnr"]].agg(["mean", "std"]).round(2).to_string())

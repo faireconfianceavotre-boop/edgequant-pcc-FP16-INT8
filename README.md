@@ -22,16 +22,18 @@ Ce dossier contient le code du notebook Colab, rangé par étape. Le notebook co
 | FP16, PyTorch, lot 16, channels_last | 230 ± 6 mJ | 3,4 ms | −0,005 dB |
 | FP16, TensorRT, lot 4 | 227 ± 1 mJ | 3,4 ms | −0,006 dB |
 
-**Décodeur complet, du flux binaire au `.ply`** (3 répétitions, démarrage des programmes compris) :
+**Décodeur complet, du flux binaire au `.ply`** (démarrage des programmes compris ; longdress et soldier : 3 répétitions ; redandblack : estimé) :
 
-| Décodeur | longdress | soldier |
-|---|---|---|
-| auteurs, tel quel | 2322 J, 70,6 s | 2605 J, 83,1 s |
-| auteurs + correctif d'une ligne | 781 J, 16,7 s | 919 J, 18,7 s |
-| hybride, synthèse FP32 benchmark | 462 J (−41 %) | 488 J (−47 %) |
-| hybride, synthèse FP16 | 436 J (−44 %) | 453 J (−51 %) |
+| Décodeur | longdress | soldier | redandblack (estimé) |
+|---|---|---|---|
+| auteurs, tel quel | 2322 J, 70,6 s | 2605 J, 83,1 s | 2259 J, 67,8 s |
+| auteurs + correctif d'une ligne | 781 J, 16,7 s | 919 J, 18,7 s | 751 J, 16,3 s |
+| hybride, synthèse FP32 benchmark | 462 J (−41 %) | 488 J (−47 %) | 456 J (−39 %) |
+| hybride, synthèse FP16 | 436 J (−44 %) | 453 J (−51 %) | 433 J (−42 %) |
 
-Les pourcentages sont calculés par rapport au décodeur des auteurs corrigé. Tous les décodeurs donnent le même D1 PSNR, à ±0,002 dB près.
+Les pourcentages sont calculés par rapport au décodeur des auteurs corrigé. Tous les décodeurs donnent le même D1 PSNR, à ±0,003 dB près.
+
+Redandblack est estimé par interpolation linéaire entre longdress (214 blocs) et soldier (268 blocs) selon le nombre de blocs (202), puisque le coût d'un décodeur est un coût fixe plus un coût par bloc. Une exécution de contrôle de chaque décodeur, faite sur une autre machine T4 (2 threads CPU au lieu de 8), s'écarte de l'estimation de −3 à +9 % ([`resultats/tableaux/decodeur_complet_estimation.csv`](resultats/tableaux/decodeur_complet_estimation.csv)).
 
 **Défaut dans le code d'origine.** `decompress_blocks()` (`src/model_types.py`, ligne 229) crée un `tf.no_op()` à chaque bloc. Le graphe TensorFlow gagne une opération par bloc : +214 opérations pour 214 blocs, environ 285 ms par bloc au lieu d'environ 50. `compress_blocks()` crée ce nœud une seule fois (lignes 191 et 197). Le correctif ne change rien au nuage décodé et réduit l'énergie de 65 %. Nous le traitons comme une correction de la référence, pas comme une contribution. Preuve : [`d_decodeur_complet/preuve_no_op.py`](d_decodeur_complet/preuve_no_op.py).
 
@@ -99,10 +101,14 @@ code/
 │   ├── decodeur_etape1.py          ◆ flux → décodage entropique, hyper-synthèse → ŷ (TensorFlow FP32)
 │   ├── decodeur_etape2.py            ŷ → synthèse (FP32/FP16) → seuillage → .ply (PyTorch)
 │   ├── mesurer_decodeurs.py          5 décodeurs × 3 exécutions, énergie NVML, D1 du .ply écrit
-│   └── figure12.py                   résumé et figure 12
+│   ├── figure12.py                   résumé, estimation de redandblack et figure 12
+│   ├── figure15_qualite.py           D1 PSNR des 5 décodeurs pour chaque nuage (comme la figure 3 de l'article)
+│   └── figure16_soldier.py           soldier après chacun des 5 décodeurs : rendus et erreur D1 (comme la figure 4 de l'article)
 └── resultats/
     ├── tableaux/                     principaux tableaux de résultats (CSV, JSON)
-    └── figures/                      figures 1 à 14 et deux rendus
+    ├── journaux/                     journaux complets de la synthèse (resultats.jsonl, resultats_trt.jsonl)
+    │                                 et un CSV avec une ligne par essai de répétition (voir son README)
+    └── figures/                      figures 1 à 16 et deux rendus
 ```
 
 ◆ = programme exécuté dans l'environnement des auteurs (Python 3.6, TensorFlow 1.15). Il importe leur code depuis `/content/pcc_geo_cnn_v2/src`. Tous les autres fichiers tournent dans le Python de Colab.
@@ -125,9 +131,13 @@ Les programmes lancés par d'autres scripts sont des fichiers séparés : ils pr
 | 11.2–11.4 Banc PyTorch, vérification, phases 1–4 | `c_quantification/edgequant.py`, `experiences.py` |
 | 11.5 TensorRT | `c_quantification/edgequant_trt.py`, `tests_tensorrt/` |
 | 11.6, 11.11 Tableau de synthèse, figures 10, 11, 13, 14 | `c_quantification/analyse.py`, `figures.py` |
-| 11.8, 11.12 Décodeur complet, figure 12 | `d_decodeur_complet/` |
+| 11.8, 11.12, 11.13 Décodeur complet, figure 12 | `d_decodeur_complet/` |
 | 11.9 Sélection sur la validation, preuve du défaut | `c_quantification/pilote.py`, `d_decodeur_complet/preuve_no_op.py` |
-| 11.10 Répétitions | `c_quantification/experiences.py repetitions` |
+| 11.10 Répétitions | `c_quantification/experiences.py repetitions` ; journaux complets dans `resultats/journaux/` |
+| 11.14 soldier décodé par chaque décodeur, figure 16 | `d_decodeur_complet/figure16_soldier.py` |
+| Figure 15 (qualité des 5 décodeurs, à partir des mesures déjà faites) | `d_decodeur_complet/figure15_qualite.py` |
+
+Les dernières cellules de 11.14 (`qualite_debits.py`) décodent les flux publiés par les auteurs aux 5 débits. Ces flux ont été encodés sur un autre GPU, et certains ne se décodent pas correctement sur le T4. Ces résultats ne sont donc pas utilisés : la figure 15 n'utilise que nos propres flux (voir `figure15_qualite.py`).
 
 ## Exécution (Colab, GPU T4, mémoire RAM élevée)
 
@@ -166,7 +176,11 @@ python3 d_decodeur_complet/corriger_depot.py
     /content/pcc/data/models/c4-ws/1.00e-04
 python3 d_decodeur_complet/mesurer_decodeurs.py longdress_vox10_1300 1.00e-04
 python3 d_decodeur_complet/mesurer_decodeurs.py soldier_vox10_0690 1.00e-04
+python3 d_decodeur_complet/mesurer_decodeurs.py redandblack_vox10_1550 1.00e-04 1 \
+    /content/drive/MyDrive/pcc_edgequant/results/edgequant/decodeur_complet_redandblack_2threads.csv   # contrôle de l'estimation
 python3 d_decodeur_complet/figure12.py
+python3 d_decodeur_complet/figure15_qualite.py
+python3 d_decodeur_complet/figure16_soldier.py
 ```
 
 Les mesures longues tournent dans un processus détaché, qui continue si le notebook se déconnecte, et écrivent leurs résultats sur Drive au fil de l'eau. On attend la fin d'une campagne avant de lancer la suivante, pour ne jamais mesurer deux expériences à la fois.

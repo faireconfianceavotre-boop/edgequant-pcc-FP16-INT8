@@ -3,7 +3,7 @@
     Figure 10  énergie par bloc et perte de qualité de chaque configuration de la synthèse
     Figure 11  INT8 sélectif (simulé, v1) : sensibilité de chaque couche, puis cumul
     Figure 13  latence et énergie par bloc, moyenne ± écart-type de 3 répétitions, deux nuages
-    Figure 14  qualité et coût de calcul théorique (BOPs = Σ MAC × bits des poids × bits des activations, % du FP32)
+    Figure 14  coût (énergie GPU mesurée) et qualité des 5 configurations principales de la figure 13
 
     python3 c_quantification/figures.py
 """
@@ -104,20 +104,23 @@ def figure11(tableau):
     fig.tight_layout(); enregistrer(fig, "fig11_int8_selectif")
 
 
+# Les 5 configurations principales (mesurées 3 fois), communes aux figures 13 et 14
+PRINCIPALES = ["fp32_det_lot1", "fp32_bench_lot1", "fp16_bench_lot1", "fp16_bench_lot16_cl", "trt_fp16_lot4"]
+NOMS_PRINCIPALES = {"fp32_det_lot1": "FP32, cuDNN déterministe (auteurs)", "fp32_bench_lot1": "FP32, cuDNN benchmark",
+                    "fp16_bench_lot1": "FP16, PyTorch", "fp16_bench_lot16_cl": "FP16, PyTorch, lot 16, channels_last",
+                    "trt_fp16_lot4": "FP16, TensorRT, lot 4"}
+COULEURS_PRINCIPALES = dict(zip(PRINCIPALES, [GRIS, ENCRE, BLEU, VERT, ORANGE]))
+
+
 def figure13(var):
-    ordre = ["fp32_det_lot1", "fp32_bench_lot1", "fp16_bench_lot1", "fp16_bench_lot16_cl", "trt_fp16_lot4"]
-    noms = {"fp32_det_lot1": "FP32, cuDNN déterministe (auteurs)", "fp32_bench_lot1": "FP32, cuDNN benchmark",
-            "fp16_bench_lot1": "FP16, PyTorch", "fp16_bench_lot16_cl": "FP16, PyTorch, lot 16, channels_last",
-            "trt_fp16_lot4": "FP16, TensorRT, lot 4"}
-    couleurs = dict(zip(ordre, [GRIS, ENCRE, BLEU, VERT, ORANGE]))
     fig, ax = plt.subplots(figsize=(9, 5))
-    for cfg in ordre:
+    for cfg in PRINCIPALES:
         for cas, marque in (("longdress_vox10_1300_1.00e-04", "o"), ("soldier_vox10_0690_1.00e-04", "s")):
             if (cfg, cas) not in var.index:
                 continue
             v = var.loc[(cfg, cas)]
-            ax.errorbar(v.temps_ms, v.energie_mJ, xerr=v.temps_ecart, yerr=v.energie_ecart, fmt=marque, color=couleurs[cfg], ms=8,
-                        mfc="white", mew=2, capsize=3, label=noms[cfg] if cas.startswith("longdress") else None)
+            ax.errorbar(v.temps_ms, v.energie_mJ, xerr=v.temps_ecart, yerr=v.energie_ecart, fmt=marque, color=COULEURS_PRINCIPALES[cfg],
+                        ms=8, mfc="white", mew=2, capsize=3, label=NOMS_PRINCIPALES[cfg] if cas.startswith("longdress") else None)
     ax.set_xscale("log"); ax.set_yscale("log")
     ax.set_xlabel("latence de la synthèse par bloc (ms, échelle log)"); ax.set_ylabel("énergie GPU par bloc (mJ, échelle log)")
     ax.set_title("Latence et énergie : ○ longdress, □ soldier (λ = 1e-4) ; moyenne ± écart-type de 3 exécutions")
@@ -125,12 +128,52 @@ def figure13(var):
     fig.tight_layout(); enregistrer(fig, "fig13_latence_energie")
 
 
-def figure14(res):
+def figure14(res, tableau):
+    """Coût (énergie GPU mesurée) et qualité des 5 configurations principales.
+    Énergie : moyenne des 3 répétitions sur longdress et soldier (6 mesures, écart-type ≤ 4 %).
+    Qualité : pire perte de D1 PSNR sur les 6 cas de test. Chaque point porte son étiquette (pas de légende)."""
+    from matplotlib.ticker import FuncFormatter
+    rep = res[res.experience.str.match(r"rep\d_") & res.energie_par_bloc_mJ.notna()].copy()
+    rep["configuration"] = rep.experience.str.replace(r"^rep\d_", "", regex=True)
+    energie = rep.groupby("configuration").energie_par_bloc_mJ.mean()
+    virgule = lambda v, d: f"{v:.{d}f}".replace(".", ",").replace("-", "−")
+    # Étiquette de chaque point : (énergie, perte) du texte, alignements horizontal et vertical, trait de rappel ou non.
+    # Les deux FP16 à ~230 mJ se superposent : l'une est étiquetée au-dessus, l'autre en dessous, avec un trait court.
+    etiquettes = {"trt_fp16_lot4": (190, 0.005, "left", "bottom", True),
+                  "fp16_bench_lot16_cl": (190, -0.026, "left", "top", True),
+                  "fp16_bench_lot1": (315, -0.009, "left", "top", False),
+                  "fp32_bench_lot1": (660, 0.005, "center", "bottom", False),
+                  "fp32_det_lot1": (3700, 0.005, "right", "bottom", False)}
+    fig, ax = plt.subplots(figsize=(9, 5.2))
+    ax.axhspan(-0.125, -BUDGET_DB, color="#f3d2c7", alpha=0.5, lw=0)
+    ax.axhline(-BUDGET_DB, color=ENCRE, lw=1, ls="--")
+    ax.text(4300, -BUDGET_DB - 0.003, "hors budget (perte > 0,1 dB)", ha="right", va="top", fontsize=8.5, color=ENCRE)
+    for cfg, marque in zip(PRINCIPALES, ["o", "s", "D", "^", "v"]):
+        e, perte = energie.loc[cfg], tableau.loc[cfg, "perte_max_dB"]
+        couleur = COULEURS_PRINCIPALES[cfg]
+        ax.plot(e, perte, marque, color=couleur, ms=9, mfc="white", mew=2, zorder=3)
+        x, y, ha, va, trait = etiquettes[cfg]
+        texte = f"{NOMS_PRINCIPALES[cfg]}\n{e:.0f} mJ, " + ("0 dB" if abs(perte) < 5e-4 else f"{virgule(perte, 3)} dB")
+        fleche = dict(arrowstyle="-", color=couleur, lw=1.2, shrinkA=1, shrinkB=9,
+                      relpos=(0.12, 0 if va == "bottom" else 1)) if trait else None
+        ax.annotate(texte, (e, perte), xytext=(x, y), ha=ha, va=va, fontsize=8.5, color=ENCRE, arrowprops=fleche)
+    ax.set_xscale("log"); ax.xaxis.set_minor_formatter(plt.NullFormatter())
+    ax.set_xticks([200, 300, 500, 1000, 2000, 3000], ["200", "300", "500", "1000", "2000", "3000"])
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: virgule(v, 2)))
+    ax.set_xlim(170, 4500); ax.set_ylim(-0.125, 0.02)
+    ax.set_xlabel("énergie GPU par bloc (mJ, échelle log ; moyenne de 6 mesures : 3 répétitions × 2 nuages)")
+    ax.set_ylabel("perte de D1 PSNR, pire des 6 cas de test (dB)")
+    ax.set_title("Coût et qualité des 5 configurations principales de la synthèse (T4)")
+    fig.tight_layout(); enregistrer(fig, "fig14_qualite_cout")
+
+
+def table_qualite_cout(res):
+    """Toutes les expériences complètes sur le test : pire perte de D1 et coût de calcul théorique
+    (BOPs = Σ MAC × bits des poids × bits des activations, rapporté au FP32). Écrit qualite_cout.csv."""
     mac = mac_synthese()
     bits = {"fp32": 32, "fp16": 16, "int8": 8}
 
     def bops(modes):
-        """Opérations binaires de la synthèse rapportées au FP32 : Σ MAC × bits poids × bits activations."""
         m = json.loads(modes)
         return sum(mac[i] * bits[m[f"s{i}"]] ** 2 for i in range(10)) / (mac.sum() * 32 ** 2)
 
@@ -142,25 +185,7 @@ def figure14(res):
     q = q[q.cas == len(CAS_TEST)]
     q["cout_relatif"] = q.modes.map(bops)
     q["procedure"] = np.where(q.index.str.startswith("v2_"), "v2 (sélection sur validation)", "v1")
-    fig, ax = plt.subplots(figsize=(9, 5))
-    groupes = {"FP32 / FP16 (PyTorch)": q[(q.backend == "pytorch") & ~q.modes.str.contains("int8")],
-               "INT8 simulé, v1 (choix fait sur le test, à écarter)": q[q.modes.str.contains("int8") & (q.procedure == "v1") & (q.backend == "pytorch")],
-               "INT8 simulé, v2 (choix sur la validation)": q[q.modes.str.contains("int8") & (q.procedure != "v1") & (q.backend == "pytorch")],
-               "TensorRT": q[q.backend == "tensorrt"]}
-    for (etiquette, g), couleur, marque in zip(groupes.items(), [BLEU, GRIS, VERT, ORANGE], ["o", "x", "D", "s"]):
-        ax.scatter(100 * g.cout_relatif, g.perte_dB, color=couleur, marker=marque, s=45, label=etiquette, zorder=3)
-    for nom in ("v2_signe_choix_final", "v2_non_signe_choix_final"):
-        if nom in q.index:
-            ax.annotate(nom.replace("v2_", "").replace("_choix_final", " : choix final"),
-                        (100 * q.loc[nom, "cout_relatif"], q.loc[nom, "perte_dB"]), xytext=(6, -10), textcoords="offset points",
-                        fontsize=8, color=ENCRE)
-    ax.axhline(-BUDGET_DB, color=ENCRE, lw=1, ls="--"); ax.text(100, -BUDGET_DB, "budget −0,1 dB ", ha="right", va="bottom", fontsize=8.5)
-    ax.set_xlabel("coût de calcul de la synthèse (opérations binaires, % du FP32)"); ax.set_ylabel("perte de D1, pire des 6 cas de test (dB)")
-    ax.set_title("Qualité et coût de calcul (INT8 simulé : coût théorique, non exécuté en INT8 sur le T4)")
-    ax.legend(loc="lower right", fontsize=8)
-    fig.tight_layout(); enregistrer(fig, "fig14_qualite_cout")
     q.sort_values("cout_relatif").to_csv(f"{EQ_DRIVE}/qualite_cout.csv")
-    print(q.sort_values("cout_relatif")[["perte_dB", "cout_relatif", "backend"]].round(4).to_string())
 
 
 if __name__ == "__main__":
@@ -168,5 +193,6 @@ if __name__ == "__main__":
     figure10(tableau)
     figure11(tableau)
     figure13(variabilite(resultats()))
-    figure14(resultats())
+    figure14(resultats(), tableau)
+    table_qualite_cout(resultats())
     print("figures 10, 11, 13 et 14 enregistrées")
